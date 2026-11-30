@@ -29,3 +29,14 @@ def verify(records, images, platform, *, program_data=None):
             raise ValueError('An actual installed factory preset changed')
         verified.append({'name': record['name'], 'path': str(path)})
     return verified
+
+
+def require_complete_bank(authored, payload):
+    """Support plan B-03 (1 December 2026): every factory file a product's repository authors must ship in its
+    installer. Drum Berry shipped without its 12,432 kits until 26 November. `authored` and `payload` are relative
+    paths; files are matched by name. Returns the count the manifest records as factoryPresets (0 when none)."""
+    shipped = {PurePosixPath(str(p).replace('\\', '/')).name for p in payload}
+    missing = [p for p in authored if PurePosixPath(str(p).replace('\\', '/')).name not in shipped]
+    if missing:
+        raise ValueError(f'{len(missing)} authored factory files are not in the installer payload (first: {missing[0]})')
+    return len(authored)
