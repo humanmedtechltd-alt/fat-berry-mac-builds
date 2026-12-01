@@ -4,7 +4,7 @@
 The owner's rule (D7): this PC compiles and checks in the background only. Nothing here installs anything, opens a
 window, shows a DAW or asks for administrator rights.
 
-    python windows_background_checks.py INSTALLER VST3_BUNDLE PRODUCT_JSON RECEIPT [--pluginval PATH]
+    python windows_background_checks.py INSTALLER VST3_BUNDLE PRODUCT_JSON RECEIPT [--pluginval PATH] [--innounp PATH]
 
 PRODUCT_JSON: {"slug", "productId", "webView2": bool, "factoryPresets": int, "clientRevision": int}
 
@@ -44,20 +44,31 @@ def binary_of(bundle: Path) -> Path | None:
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    argv = sys.argv[1:]
+    pluginval = innounp = None
+    if '--pluginval' in argv:
+        at = argv.index('--pluginval')
+        pluginval = Path(argv[at + 1])
+        del argv[at:at + 2]
+    if '--innounp' in argv:  # innoextract cannot read Inno Setup 7 installers; the pinned innounp can
+        at = argv.index('--innounp')
+        innounp = Path(argv[at + 1])
+        del argv[at:at + 2]
+    args = [a for a in argv if not a.startswith('--')]
     if len(args) != 4:
         raise SystemExit(__doc__)
     installer, bundle, product_file, receipt = (Path(a) for a in args)
-    pluginval = None
-    if '--pluginval' in sys.argv:
-        pluginval = Path(sys.argv[sys.argv.index('--pluginval') + 1])
     product = json.loads(product_file.read_text(encoding='utf-8'))
     result = {'slug': product['slug'], 'installerSha256': digest(installer), 'checks': {}}
     checks = result['checks']
 
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch) / 'payload'
-        extract = run(['innoextract', '--silent', '--extract', '--output-dir', str(out), str(installer)], 600)
+        if innounp:
+            out.mkdir()
+            extract = run([str(innounp), '-x', '-a', '-y', '-b', f'-d{out}', str(installer)], 600)
+        else:
+            extract = run(['innoextract', '--silent', '--extract', '--output-dir', str(out), str(installer)], 600)
         checks['unpacked'] = extract.returncode == 0
         files = [p for p in out.rglob('*') if p.is_file()] if checks['unpacked'] else []
         rel = [str(p.relative_to(out)).replace('\\', '/') for p in files]
