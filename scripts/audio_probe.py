@@ -46,8 +46,15 @@ def classify(out: np.ndarray, ref: np.ndarray | None) -> dict:
 def render(plugin, instrument: bool, ref: np.ndarray | None) -> np.ndarray:
     plugin.reset()
     if instrument:
-        notes = [(bytes([0x90, n, 100]), 0.05) for n in (60, 64, 67)] + \
-                [(bytes([0x80, n, 0]), 1.55) for n in (60, 64, 67)]
+        # A chord, and General MIDI drum notes on the drum channel and on channel 1 (a drum instrument may map only
+        # those: kick 36, snare 38, closed hat 42, open hat 46, crash 49).
+        chord, drums = (60, 64, 67), (36, 38, 42, 46, 49)
+        notes = ([(bytes([0x90, n, 100]), 0.05) for n in chord] + [(bytes([0x80, n, 0]), 1.55) for n in chord]
+                 + [(bytes([0x99, n, 110]), 0.10 + 0.25 * i) for i, n in enumerate(drums)]
+                 + [(bytes([0x89, n, 0]), 0.20 + 0.25 * i) for i, n in enumerate(drums)]
+                 + [(bytes([0x90, n, 110]), 0.12 + 0.25 * i) for i, n in enumerate(drums)]
+                 + [(bytes([0x80, n, 0]), 0.22 + 0.25 * i) for i, n in enumerate(drums)])
+        notes.sort(key=lambda m: m[1])
         return np.asarray(plugin(notes, duration=2.0, sample_rate=SR, num_channels=2))
     return np.asarray(plugin(ref, SR))
 
