@@ -75,7 +75,7 @@ def main() -> None:
         vst3_files = [p for p in rel if '.vst3/' in p]
         checks['vst3InPayload'] = any(p.endswith('.vst3') and '/Contents/x86_64-win/' in p for p in vst3_files)
         checks['moduleInfo'] = any(p.endswith('moduleinfo.json') for p in vst3_files)
-        checks['webView2Bootstrapper'] = (any('WebView2' in p for p in rel) if product.get('webView2') else 'not needed')
+        checks['webView2Bootstrapper'] = (any('webview2' in p.lower() for p in rel) if product.get('webView2') else 'not needed')
         presets = [p for p in rel if p.lower().endswith(('.vstpreset', '.aupreset', '.fxp', '.fxb'))]
         expected_presets = int(product.get('factoryPresets', 0))
         checks['factoryPresets'] = {'expected': expected_presets, 'found': len(presets), 'ok': len(presets) >= expected_presets}
