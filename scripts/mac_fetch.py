@@ -32,7 +32,7 @@ def main() -> None:
     opener = urllib.request.build_opener(NoRedirect)
     for slug in slugs:
         loc = locators.get(slug)
-        target = out / f'{slug}.dmg'
+        target = out / (loc.get('name') if loc and loc.get('name') else f'{slug}.dmg')
         try:
             if not loc or not loc.get('parts'):
                 raise RuntimeError('no store locator')
