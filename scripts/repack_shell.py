@@ -81,6 +81,9 @@ def main() -> None:
                     help='path under --app-root that --post-stage rewrites (compared with the stage, not the live copy)')
     ap.add_argument('--drop-tmp', action='append', default=[],
                     help='live {tmp} file the new recipe no longer carries (recorded, must be absent)')
+    ap.add_argument('--extra-file', action='append', default=[],
+                    help='STAGE_REL=LIVE_REL=SOURCE: another new plugin file (e.g. a CLAP) staged at STAGE_REL that the '
+                         'live installer has at LIVE_REL; the final installer must carry SOURCE there')
     a = ap.parse_args()
     work = a.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -124,8 +127,31 @@ def main() -> None:
     for child in (original / '{tmp}').iterdir():
         if child.name not in a.drop_tmp:
             shutil.copy2(child, stage / a.tmp_dir / child.name)
+    extras = []
+    for spec in a.extra_file:
+        stage_rel, live_rel, source = spec.split('=', 2)
+        live_file = original / live_rel
+        if not live_file.is_file():
+            raise SystemExit('the live installer has no ' + live_rel + ' for --extra-file')
+        source_path = Path(source)
+        target = stage / stage_rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_path, target)
+        extras.append({'path': Path(live_rel).as_posix(), 'stage': stage_rel,
+                       'live': {'bytes': live_file.stat().st_size, 'sha256': digest(live_file)},
+                       'new': {'bytes': source_path.stat().st_size, 'sha256': digest(source_path)}})
+    included_comment_lines = 0
     for include in a.include:
-        shutil.copy2(include, a.recipe.resolve().parent / include.name)
+        # The same Inno 7 [Code] comment conversion as for the recipe below, so an included file compiles too.
+        inc_lines = include.read_text(encoding='utf-8-sig').split('\n')
+        in_code = False
+        for i, line in enumerate(inc_lines):
+            if re.fullmatch(r'\s*\[[A-Za-z]+\]\s*', line):
+                in_code = line.strip().lower() == '[code]'
+            elif in_code and line.lstrip().startswith(';'):
+                inc_lines[i] = line.replace(';', '//', 1)
+                included_comment_lines += 1
+        (a.recipe.resolve().parent / include.name).write_text('\n'.join(inc_lines), encoding='utf-8')
     if a.post_stage:
         subprocess.run(a.post_stage.replace('{stage}', str(stage)), shell=True, check=True, timeout=600)
     release = work / 'release'
@@ -176,7 +202,8 @@ def main() -> None:
         raise SystemExit('an --allow-changed path is not in the live payload')
     tmp_files = [f for f in inventory(original, original / '{tmp}') if Path(f['path']).name not in a.drop_tmp]
     expected = ([{**f, 'path': '{commoncf64}/VST3/' + bundle_name + '/' + f['path']} for f in inventory(new_bundle, new_bundle)]
-                + app_files + tmp_files)
+                + app_files + tmp_files
+                + [{'path': e['path'], 'bytes': e['new']['bytes'], 'sha256': e['new']['sha256']} for e in extras])
     for item in expected:
         actual = verify / item['path']
         if not actual.is_file() or actual.stat().st_size != item['bytes'] or digest(actual) != item['sha256']:
@@ -199,10 +226,12 @@ def main() -> None:
               'version': a.version, 'bundle': bundle_name, 'vst3Sha256': digest(binary),
               'replacedBundle': {'old': inventory(live_bundle, live_bundle), 'new': inventory(new_bundle, new_bundle),
                                  'carriedOver': carried},
+              'extraFiles': extras,
               'runtimeIncluded': any('vc_redist' in n.lower() for n in tmp_new),
               'webView2Included': any('webview2' in n.lower() for n in tmp_new),
               'recipe': {'path': str(a.recipe), 'sha256': digest(a.recipe), 'defines': a.define,
-                         'codeCommentLinesConverted': comment_lines, 'compiler': 'Inno Setup 7 (pinned)',
+                         'codeCommentLinesConverted': comment_lines,
+                         'includedCodeCommentLinesConverted': included_comment_lines, 'compiler': 'Inno Setup 7 (pinned)',
                          'appRoot': a.app_root, 'postStage': a.post_stage, 'rewritten': changed,
                          'droppedTmp': a.drop_tmp},
               'checks': {'archiveIntegrity': 'passed', 'payloadHashes': 'passed', 'noExtraFiles': 'passed',

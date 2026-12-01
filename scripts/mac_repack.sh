@@ -1,6 +1,10 @@
 #!/bin/bash
 # Rebuild a live Mac installer (DMG holding one product PKG) with new plugin bundles, everything else unchanged.
-#   mac_repack.sh LIVE.dmg NEW.vst3 NEW.component NEW_VERSION OUT_DIR
+#   mac_repack.sh LIVE.dmg NEW.vst3 NEW.component NEW_VERSION OUT_DIR [NEW.clap ...]
+#   MAC_REPACK_MODE=binary mac_repack.sh ...   keep the live bundles and replace only Contents/MacOS/<executable>
+#                                              and Contents/Info.plist (products whose bundles carry sample packs
+#                                              that are not build inputs: Drum Berry, Mutant Brass, Fidelity)
+# Extra bundles after OUT_DIR (Double Cream's .clap) are replaced the same way as the VST3 and the AU.
 # Used for products packaged by their own scripts (Attic Club, First Press), whose packagers need signing inputs
 # and a clean Git checkout. The live PKG is expanded; in each component package the payload is unpacked, a bundle
 # with the same name as a new one is replaced (ad hoc signed, every Mach-O then the bundle, as the packagers do),
@@ -8,7 +12,9 @@
 # live Distribution with the version updated. The DMG keeps the live volume name. Checks: same file list per
 # component (lsbom), universal binaries, codesign --verify. Writes OUT_DIR/installer-mac.dmg and OUT_DIR/repack.txt.
 set -euo pipefail
-live_dmg=$1; new_vst3=$2; new_au=$3; version=$4; out=$5
+live_dmg=$1; new_vst3=$2; new_au=$3; version=$4; out=$5; shift 5
+extra=("$@"); mode=${MAC_REPACK_MODE:-whole}
+case $mode in whole|binary) ;; *) echo "MAC_REPACK_MODE must be whole or binary"; exit 2;; esac
 rm -rf "$out"; mkdir -p "$out"; work="$out/work"; mkdir -p "$work/mnt"
 hdiutil attach "$live_dmg" -nobrowse -readonly -mountpoint "$work/mnt" >/dev/null
 volname=$(diskutil info "$work/mnt" | sed -n 's/^ *Volume Name: *//p')
@@ -17,7 +23,7 @@ cp "$live_pkg" "$work/live.pkg"; hdiutil detach "$work/mnt" -quiet
 pkgutil --expand "$work/live.pkg" "$work/x"
 old_version=$(sed -n 's/.*<pkg-ref[^>]* version="\([^"]*\)".*/\1/p' "$work/x/Distribution" | head -1)
 {
-echo "live $live_name volume '$volname' version $old_version -> $version"
+echo "live $live_name volume '$volname' version $old_version -> $version (mode $mode)"
 mkdir -p "$work/components"
 for comp in "$work/x/"*.pkg; do
   name=$(basename "$comp")
@@ -26,17 +32,27 @@ for comp in "$work/x/"*.pkg; do
   root="$work/root-$name"; mkdir -p "$root"
   (cd "$root" && gunzip -c "$comp/Payload" | cpio -i --quiet)
   lsbom -s "$comp/Bom" | sort > "$work/$name.live.txt"
-  for new in "$new_vst3" "$new_au"; do
+  for new in "$new_vst3" "$new_au" ${extra[@]+"${extra[@]}"}; do
     while IFS= read -r -d '' hit; do
-      rm -rf "$hit"; ditto "$new" "$hit"
-      while IFS= read -r -d '' f; do
-        if file -b "$f" | grep -q Mach-O; then
-          lipo "$f" -verify_arch arm64 x86_64
-          codesign --force --sign - "$f"
-        fi
-      done < <(find "$hit" -type f -print0)
+      if [ "$mode" = binary ]; then
+        exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$new/Contents/Info.plist")
+        live_exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$hit/Contents/Info.plist")
+        if [ "$exe" != "$live_exe" ]; then echo "executable differs in ${hit#$root/}: $live_exe -> $exe"; exit 4; fi
+        lipo "$new/Contents/MacOS/$exe" -verify_arch arm64 x86_64
+        cp "$new/Contents/MacOS/$exe" "$hit/Contents/MacOS/$exe"
+        cp "$new/Contents/Info.plist" "$hit/Contents/Info.plist"
+        codesign --force --sign - "$hit/Contents/MacOS/$exe"
+      else
+        rm -rf "$hit"; ditto "$new" "$hit"
+        while IFS= read -r -d '' f; do
+          if file -b "$f" | grep -q Mach-O; then
+            lipo "$f" -verify_arch arm64 x86_64
+            codesign --force --sign - "$f"
+          fi
+        done < <(find "$hit" -type f -print0)
+      fi
       codesign --force --sign - "$hit"; codesign --verify --strict --deep "$hit"
-      echo "replaced ${hit#$root/} in $name"
+      echo "replaced ${hit#$root/} in $name ($mode)"
     done < <(find "$root" -name "$(basename "$new")" -type d -prune -print0)
   done
   scripts=(); [ -d "$comp/Scripts" ] && scripts=(--scripts "$comp/Scripts")
