@@ -45,6 +45,9 @@ for comp in "$work/x/"*.pkg; do
       else
         rm -rf "$hit"; ditto "$new" "$hit"
         while IFS= read -r -d '' f; do
+          # The shared Keychain helper keeps its own signature: every plugin ships the same helper, and the
+          # login Keychain grants the device key to that code identity (licensing client daf3928).
+          if [ "$(basename "$f")" = fatberry-keychain-store ]; then codesign --verify --strict "$f"; continue; fi
           if file -b "$f" | grep -q Mach-O; then
             lipo "$f" -verify_arch arm64 x86_64
             codesign --force --sign - "$f"
@@ -73,7 +76,15 @@ PY
            --install-location "${loc:-/}" --ownership recommended ${scripts[@]+"${scripts[@]}"} "$work/components/$name" >/dev/null
   rm -rf "$work/check"; pkgutil --expand "$work/components/$name" "$work/check"
   lsbom -s "$work/check/Bom" | sort > "$work/$name.new.txt"
-  if diff -q "$work/$name.live.txt" "$work/$name.new.txt" >/dev/null; then echo "$name: same file list"; else
+  # MAC_REPACK_ALLOW_ADDED: space-separated path endings a new bundle may add (for example the Keychain helper
+  # Contents/Resources/fatberry-keychain-store and its Contents/Resources folder). Nothing may be removed.
+  removed=$(comm -23 "$work/$name.live.txt" "$work/$name.new.txt")
+  added=$(comm -13 "$work/$name.live.txt" "$work/$name.new.txt")
+  for ending in ${MAC_REPACK_ALLOW_ADDED:-}; do added=$(printf '%s\n' "$added" | grep -v -- "${ending}\$" || true); done
+  if [ -z "$removed" ] && [ -z "$added" ]; then
+    if diff -q "$work/$name.live.txt" "$work/$name.new.txt" >/dev/null; then echo "$name: same file list"
+    else echo "$name: same file list plus allowed additions:"; comm -13 "$work/$name.live.txt" "$work/$name.new.txt"; fi
+  else
     echo "$name: FILE LIST DIFFERS"; diff "$work/$name.live.txt" "$work/$name.new.txt" | head -20; exit 3; fi
 done
 # The version appears in pkg-ref attributes and in the installer's title: replace every occurrence.
