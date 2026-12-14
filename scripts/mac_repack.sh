@@ -4,6 +4,9 @@
 #   MAC_REPACK_MODE=binary mac_repack.sh ...   keep the live bundles and replace only Contents/MacOS/<executable>
 #                                              and Contents/Info.plist (products whose bundles carry sample packs
 #                                              that are not build inputs: Drum Berry, Mutant Brass, Fidelity)
+#                                              and the shared Keychain helper when the new bundle carries one
+#   MAC_REPACK_MIN_OS=11.0 mac_repack.sh ...   also lower (or raise) the installer's minimum macOS in the
+#                                              Distribution (os-version min) to the bundles' new minimum
 # Extra bundles after OUT_DIR (Double Cream's .clap) are replaced the same way as the VST3 and the AU.
 # Used for products packaged by their own scripts (Attic Club, First Press), whose packagers need signing inputs
 # and a clean Git checkout. The live PKG is expanded; in each component package the payload is unpacked, a bundle
@@ -42,6 +45,11 @@ for comp in "$work/x/"*.pkg; do
         cp "$new/Contents/MacOS/$exe" "$hit/Contents/MacOS/$exe"
         cp "$new/Contents/Info.plist" "$hit/Contents/Info.plist"
         codesign --force --sign - "$hit/Contents/MacOS/$exe"
+        helper="$new/Contents/Resources/fatberry-keychain-store"
+        if [ -f "$helper" ]; then  # copied with its own signature (licensing client daf3928), never re-signed
+          mkdir -p "$hit/Contents/Resources"; cp -p "$helper" "$hit/Contents/Resources/"
+          codesign --verify --strict "$hit/Contents/Resources/fatberry-keychain-store"
+        fi
       else
         rm -rf "$hit"; ditto "$new" "$hit"
         while IFS= read -r -d '' f; do
@@ -94,6 +102,12 @@ done
 # The version appears in pkg-ref attributes and in the installer's title: replace every occurrence.
 sed "s/${old_version//./\\.}/$version/g" "$work/x/Distribution" > "$work/Distribution"
 grep -c "$version" "$work/Distribution" | sed 's/^/Distribution lines with the new version: /'
+if [ -n "${MAC_REPACK_MIN_OS:-}" ]; then
+  # FB-985, 14 December 2026: the live installer refused macOS 13.5 (built for 14.0); the rebuilt bundles say 11.0.
+  sed -n 's/.*\(<os-version[^>]*min="[^"]*"\).*/live minimum: \1/p' "$work/Distribution"
+  sed -i '' -E "s/(<os-version[^>]*min=\")[^\"]*\"/\1${MAC_REPACK_MIN_OS}\"/" "$work/Distribution"
+  sed -n 's/.*\(<os-version[^>]*min="[^"]*"\).*/new minimum: \1/p' "$work/Distribution"
+fi
 new_name=${live_name//$old_version/$version}
 mkdir -p "$work/dmg"
 productbuild --distribution "$work/Distribution" --package-path "$work/components" "$work/dmg/$new_name" >/dev/null
