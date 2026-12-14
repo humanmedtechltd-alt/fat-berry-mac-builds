@@ -72,9 +72,13 @@ def fix(items):
 fix(entries)
 plistlib.dump(entries, open(path, 'wb'))
 PY
+  # The Distribution below has every old version string replaced, the component's file name in its pkg-ref
+  # included, so the rebuilt component must carry the new version in its name too. Before 14 December 2026 it kept
+  # the old name, and a version change (Second Helping 1.0.1 -> 1.0.2) gave an empty 18 KB installer.
+  new_comp="${name//$old_version/$version}"
   pkgbuild --root "$root" --component-plist "$work/$name.plist" --identifier "$ident" --version "$version" \
-           --install-location "${loc:-/}" --ownership recommended ${scripts[@]+"${scripts[@]}"} "$work/components/$name" >/dev/null
-  rm -rf "$work/check"; pkgutil --expand "$work/components/$name" "$work/check"
+           --install-location "${loc:-/}" --ownership recommended ${scripts[@]+"${scripts[@]}"} "$work/components/$new_comp" >/dev/null
+  rm -rf "$work/check"; pkgutil --expand "$work/components/$new_comp" "$work/check"
   lsbom -s "$work/check/Bom" | sort > "$work/$name.new.txt"
   # MAC_REPACK_ALLOW_ADDED: space-separated path endings a new bundle may add (for example the Keychain helper
   # Contents/Resources/fatberry-keychain-store and its Contents/Resources folder). Nothing may be removed.
@@ -93,6 +97,12 @@ grep -c "$version" "$work/Distribution" | sed 's/^/Distribution lines with the n
 new_name=${live_name//$old_version/$version}
 mkdir -p "$work/dmg"
 productbuild --distribution "$work/Distribution" --package-path "$work/components" "$work/dmg/$new_name" >/dev/null
+# Every component the Distribution names must be inside the product, or the installer installs nothing.
+rm -rf "$work/final"; pkgutil --expand "$work/dmg/$new_name" "$work/final"
+for ref in $(sed -n 's/.*<pkg-ref[^>]*>#\([^<]*\)<\/pkg-ref>.*/\1/p' "$work/Distribution"); do
+  [ -f "$work/final/$ref/Payload" ] || { echo "PRODUCT IS MISSING COMPONENT $ref"; exit 5; }
+  echo "product holds $ref"
+done
 hdiutil create -quiet -volname "$volname" -srcfolder "$work/dmg" -format UDZO "$out/installer-mac.dmg"
 shasum -a 256 "$out/installer-mac.dmg"; stat -f %z "$out/installer-mac.dmg"
 echo "pkg $new_name"
